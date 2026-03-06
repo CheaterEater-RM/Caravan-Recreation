@@ -13,8 +13,6 @@ Vanilla RimWorld caravans only grant two recreation types while traveling (Solit
 | Source | Joy Kind | Mechanism |
 |---|---|---|
 | Passive sightseeing | Meditative | Small constant gain; scales with tile rainfall as a biome richness proxy |
-| Joy foods (chocolate, etc.) | Gluttonous | Consumes item from inventory; also grants nutrition |
-| Recreational drugs | Chemical | Uses `Ingested()` so hediffs/addictions apply; respects drug policy |
 
 **While Resting (stopped):**
 
@@ -23,6 +21,13 @@ Vanilla RimWorld caravans only grant two recreation types while traveling (Solit
 | Books | Reading | Detects `BookComp` on item def; supports MinifiedThing unwrapping |
 | Portable games (chess set, etc.) | Gaming_Cerebral / Gaming_Dexterity | Detects `building.joyKind` |
 | Instruments | HighCulture | Detects `MusicalInstrumentComp` on item def |
+
+**Moving or Stopped (fallback when joy is critically low):**
+
+| Source | Joy Kind | Mechanism |
+|---|---|---|
+| Joy foods (chocolate, etc.) | Gluttonous | Consumes item from inventory; also grants nutrition. Non-renewable, so only fires below `ConsumptionRecThreshold` (30%). |
+| Recreational drugs | Chemical | Uses `Ingested()` so hediffs/addictions apply; respects drug policy. Same threshold. |
 
 **Vehicle Passengers** *(soft dependency — Vehicle Framework):*
 

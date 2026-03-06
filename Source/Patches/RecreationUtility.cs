@@ -41,9 +41,6 @@ namespace CaravanRecreation
         /// <summary>Joy gained from vehicle passenger reading per interval.</summary>
         public const float VehicleReadingJoyGain = 0.04f;
 
-        /// <summary>Rest level below which pawns skip camp recreation (too tired).</summary>
-        public const float MinRestForCampRec = 0.15f;
-
         /// <summary>Recreation level below which pawns will consume joy foods/drugs.
         /// Set to 30% - this is where mood penalties start appearing.</summary>
         public const float ConsumptionRecThreshold = 0.30f;
@@ -219,14 +216,6 @@ namespace CaravanRecreation
         }
 
         /// <summary>
-        /// Returns true if the caravan is resting (stopped for night, paused, or has no destination).
-        /// </summary>
-        public static bool IsCaravanResting(Caravan caravan)
-        {
-            return !IsCaravanMoving(caravan);
-        }
-
-        /// <summary>
         /// Gets all humanlike, non-dead, non-downed pawns in the caravan.
         /// </summary>
         public static List<Pawn> GetAblePawns(Caravan caravan)
@@ -277,15 +266,16 @@ namespace CaravanRecreation
                 Pawn owner = CaravanInventoryUtility.GetOwnerOf(caravan, item);
                 if (item.stackCount > 1)
                 {
+                    // SplitOff creates a new detached Thing; destroy that.
                     item.SplitOff(1).Destroy(DestroyMode.Vanish);
                 }
                 else
                 {
-                    item.Destroy(DestroyMode.Vanish);
+                    // Must remove from container before destroying, otherwise
+                    // the container holds a reference to an already-destroyed Thing.
                     if (owner != null)
-                    {
                         owner.inventory.innerContainer.Remove(item);
-                    }
+                    item.Destroy(DestroyMode.Vanish);
                 }
 
                 // Grant recreation

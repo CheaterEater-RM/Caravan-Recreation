@@ -16,11 +16,15 @@ namespace CaravanRecreation
     [HarmonyPatch(typeof(Need_Joy), "GetTipString")]
     internal static class Patch_JoyTooltip
     {
+        // Need.pawn is protected; cache a fast field-ref delegate rather than
+        // paying Traverse's reflection cost on every tooltip hover.
+        private static readonly AccessTools.FieldRef<Need, Pawn> NeedPawnRef =
+            AccessTools.FieldRefAccess<Need, Pawn>("pawn");
+
         [HarmonyPostfix]
         public static void Postfix(Need_Joy __instance, ref string __result)
         {
-            // Need.pawn is protected, so we use Traverse to access it
-            Pawn pawn = Traverse.Create(__instance).Field("pawn").GetValue<Pawn>();
+            Pawn pawn = NeedPawnRef(__instance);
             if (pawn == null || pawn.Dead) return;
 
             // Only applies to pawns in a caravan
@@ -46,7 +50,6 @@ namespace CaravanRecreation
                 {
                     if (RecreationUtility.IsJoyFood(item.def))
                     {
-                        string label = item.def.label + " x" + item.stackCount;
                         if (!joyFoods.Contains(item.def.label))
                             joyFoods.Add(item.def.label + " x" + item.stackCount);
                     }

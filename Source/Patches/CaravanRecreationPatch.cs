@@ -17,8 +17,6 @@ namespace CaravanRecreation
     /// Recreation sources provided:
     ///   WHILE MOVING:
     ///     1. Passive sightseeing (Meditative/Solitary) - small, constant
-    ///     2. Consumable joy foods like chocolate (Gluttonous) - uses inventory
-    ///     3. Recreational drugs per drug policy (Chemical) - uses inventory
     ///
     ///   WHILE RESTING (stopped):
     ///     Recreation and rest are handled as separate concerns with a priority system:
@@ -26,7 +24,12 @@ namespace CaravanRecreation
     ///       - Rest &gt;= 90%: Do recreation continuously (not tired)
     ///       - Rest &lt; 90%:  Do recreation until recreation reaches 90%, then rest
     ///       - Rest &gt;= 90% AND recreation &gt;= 90%: Recreate during the day, rest at night
-    ///     4. Equipment-based camp recreation (Reading, Gaming, Music, etc.)
+    ///     2. Equipment-based camp recreation (Reading, Gaming, Music, etc.)
+    ///
+    ///   MOVING OR STOPPED (fallback when joy is critically low):
+    ///     3. Consumable joy foods like chocolate (Gluttonous) - uses inventory
+    ///     4. Recreational drugs per drug policy (Chemical) - uses inventory
+    ///     These are non-renewable, so they only trigger below ConsumptionRecThreshold.
     ///
     ///   VEHICLE PASSENGERS (soft dependency on Vehicle Framework):
     ///     5. Reading books while riding as a passenger
@@ -59,14 +62,14 @@ namespace CaravanRecreation
                 int pawnOffset = pawn.thingIDNumber;
 
                 if (isMoving)
-                {
-                    HandleMovingRecreation(pawn, caravan, joyNeed, tickNow, pawnOffset,
-                        ref hasJoyFood, ref hasJoyDrugs);
-                }
+                    HandleMovingRecreation(pawn, caravan, joyNeed, tickNow, pawnOffset);
                 else
-                {
                     HandleRestingRecreation(pawn, caravan, joyNeed, tickNow, pawnOffset);
-                }
+
+                // Consumables are a fallback for critically low joy regardless of movement state.
+                // They're non-renewable so the threshold is intentionally strict.
+                HandleConsumables(pawn, caravan, joyNeed, tickNow, pawnOffset,
+                    ref hasJoyFood, ref hasJoyDrugs);
             }
 
             // Vehicle passenger reading (soft dependency check)
@@ -80,10 +83,9 @@ namespace CaravanRecreation
         // ── Moving recreation ───────────────────────────────────────────
 
         private static void HandleMovingRecreation(Pawn pawn, Caravan caravan,
-            Need_Joy joyNeed, int tickNow, int pawnOffset,
-            ref bool? hasJoyFood, ref bool? hasJoyDrugs)
+            Need_Joy joyNeed, int tickNow, int pawnOffset)
         {
-            // 1. PASSIVE SIGHTSEEING - small Solitary/Meditative joy from traveling
+            // PASSIVE SIGHTSEEING - small Meditative joy from traveling through new landscapes
             if ((tickNow + pawnOffset) % RecreationUtility.SightseeingIntervalTicks == 0)
             {
                 JoyKindDef meditativeKind = DefDatabase<JoyKindDef>.GetNamedSilentFail("Meditative");
@@ -95,42 +97,44 @@ namespace CaravanRecreation
                         meditativeKind);
                 }
             }
+        }
 
-            // 2. CONSUMABLE JOY FOODS (chocolate, insect jelly, etc.)
-            if ((tickNow + pawnOffset) % RecreationUtility.ConsumableIntervalTicks == 0)
+        // ── Consumables (moving or stopped) ────────────────────────────
+
+        /// <summary>
+        /// Handles joy food and drug consumption as a fallback when joy is critically low.
+        /// Runs regardless of movement state — pawns will eat chocolate on the march or in camp.
+        /// These are non-renewable items so the joy threshold is intentionally strict.
+        /// </summary>
+        private static void HandleConsumables(Pawn pawn, Caravan caravan,
+            Need_Joy joyNeed, int tickNow, int pawnOffset,
+            ref bool? hasJoyFood, ref bool? hasJoyDrugs)
+        {
+            if ((tickNow + pawnOffset) % RecreationUtility.ConsumableIntervalTicks != 0) return;
+            if (joyNeed.CurLevel >= RecreationUtility.ConsumptionRecThreshold) return;
+
+            // JOY FOODS (chocolate, insect jelly, etc.)
+            if (!hasJoyFood.HasValue)
+                hasJoyFood = CaravanInventoryUtility.AllInventoryItems(caravan)
+                    .Any(t => RecreationUtility.IsJoyFood(t.def));
+
+            if (hasJoyFood.Value)
             {
-                if (joyNeed.CurLevel < RecreationUtility.ConsumptionRecThreshold)
-                {
-                    if (!hasJoyFood.HasValue)
-                    {
-                        hasJoyFood = CaravanInventoryUtility.AllInventoryItems(caravan)
-                            .Any(t => RecreationUtility.IsJoyFood(t.def));
-                    }
+                float gained = RecreationUtility.TryConsumeJoyFood(pawn, caravan);
+                if (gained > 0f)
+                    hasJoyFood = null; // invalidate — one item was consumed
+            }
 
-                    if (hasJoyFood.Value)
-                    {
-                        float gained = RecreationUtility.TryConsumeJoyFood(pawn, caravan);
-                        if (gained > 0f)
-                            hasJoyFood = null; // Invalidate cache
-                    }
-                }
+            // RECREATIONAL DRUGS (per drug policy)
+            if (!hasJoyDrugs.HasValue)
+                hasJoyDrugs = CaravanInventoryUtility.AllInventoryItems(caravan)
+                    .Any(t => RecreationUtility.IsJoyDrug(t.def));
 
-                // 3. RECREATIONAL DRUGS (per drug policy)
-                if (joyNeed.CurLevel < RecreationUtility.ConsumptionRecThreshold)
-                {
-                    if (!hasJoyDrugs.HasValue)
-                    {
-                        hasJoyDrugs = CaravanInventoryUtility.AllInventoryItems(caravan)
-                            .Any(t => RecreationUtility.IsJoyDrug(t.def));
-                    }
-
-                    if (hasJoyDrugs.Value)
-                    {
-                        float gained = RecreationUtility.TryConsumeJoyDrug(pawn, caravan);
-                        if (gained > 0f)
-                            hasJoyDrugs = null;
-                    }
-                }
+            if (hasJoyDrugs.Value)
+            {
+                float gained = RecreationUtility.TryConsumeJoyDrug(pawn, caravan);
+                if (gained > 0f)
+                    hasJoyDrugs = null;
             }
         }
 
@@ -222,8 +226,8 @@ namespace CaravanRecreation
         private static void HandleVehiclePassengerReading(Caravan caravan, int tickNow,
             ref bool? hasBooks)
         {
-            if (tickNow % RecreationUtility.VehicleReadingIntervalTicks != 0) return;
-
+            // Note: no outer tick gate here. VehiclePassengerHelper applies per-pawn offsets
+            // so each reader fires on their own staggered tick, not all on the same tick.
             try
             {
                 VehiclePassengerHelper.TryGrantPassengerReading(caravan, tickNow, ref hasBooks);
@@ -274,9 +278,9 @@ namespace CaravanRecreation
                 if (worldTile == null) return 1.0f;
 
                 float rainfallFactor = worldTile.rainfall / 2000f;
-                float factor = 0.5f + Math.Min(rainfallFactor, 1.0f);
+                float factor = 0.5f + Mathf.Min(rainfallFactor, 1.0f);
 
-                return Math.Max(0.5f, Math.Min(1.5f, factor));
+                return Mathf.Clamp(factor, 0.5f, 1.5f);
             }
             catch
             {

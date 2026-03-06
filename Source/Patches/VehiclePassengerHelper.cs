@@ -68,7 +68,9 @@ namespace CaravanRecreation
             // Check if this caravan is actually a VehicleCaravan
             if (!vehicleCaravanType.IsInstanceOfType(caravan)) return;
 
-            // Get all humanlike pawns in the caravan
+            // Count vehicles and collect humanlike pawns separately.
+            // Reading is only possible if there are more humans than vehicles,
+            // meaning at least one pawn isn't needed as a driver.
             List<Pawn> humanPawns = new List<Pawn>();
             int vehicleCount = 0;
 
@@ -76,7 +78,6 @@ namespace CaravanRecreation
             {
                 if (pawn.Dead || pawn.Downed) continue;
 
-                // Check if this pawn is a vehicle
                 if (vehiclePawnType.IsInstanceOfType(pawn))
                 {
                     vehicleCount++;
@@ -84,14 +85,12 @@ namespace CaravanRecreation
                 }
 
                 if (pawn.RaceProps.Humanlike && !pawn.InMentalState)
-                {
                     humanPawns.Add(pawn);
-                }
             }
 
-            // Need at least 2 humanlike pawns for passenger reading
-            // (implies someone else can drive while you read)
-            if (humanPawns.Count < 2) return;
+            // Every vehicle needs at least one driver, so passengers = humans - vehicles.
+            // If that's <= 0, everyone is driving and nobody can read.
+            if (humanPawns.Count <= vehicleCount) return;
 
             // Check if books are available
             if (!hasBooks.HasValue)
@@ -105,9 +104,8 @@ namespace CaravanRecreation
             JoyKindDef readingKind = DefDatabase<JoyKindDef>.GetNamedSilentFail("Reading");
             if (readingKind == null) return;
 
-            // Grant reading joy to roughly half the human pawns
-            // (the other half are assumed to be taking driving shifts)
-            int readersCount = Math.Max(1, humanPawns.Count / 2);
+            // Only the surplus humans beyond what's needed for driving can read.
+            int readersCount = humanPawns.Count - vehicleCount;
 
             // Sort by joy level (lowest joy first gets priority to read)
             humanPawns.Sort((a, b) =>
