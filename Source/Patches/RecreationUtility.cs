@@ -41,23 +41,20 @@ namespace CaravanRecreation
         /// <summary>Joy gained from vehicle passenger reading per interval.</summary>
         public const float VehicleReadingJoyGain = 0.04f;
 
-        /// <summary>Recreation level below which pawns will consume joy foods/drugs.
-        /// Set to 30% - this is where mood penalties start appearing.</summary>
-        public const float ConsumptionRecThreshold = 0.30f;
+        // ── Consumable thresholds ───────────────────────────────────
+        // Per-type thresholds are now user-configurable via Settings.
+        // These pass-through properties keep call sites readable.
 
-        // ── Rest/recreation priority thresholds (for resting caravans) ──
+        public static float JoyFoodThreshold  => CaravanRecreation_Mod.Settings.joyFoodThreshold;
+        public static float JoyDrugThreshold  => CaravanRecreation_Mod.Settings.joyDrugThreshold;
 
-        /// <summary>Rest level at or below which pawns skip recreation entirely
-        /// and go straight to sleep. They're too exhausted.</summary>
-        public const float ExhaustedRestThreshold = 0.05f;
+        // ── Rest/recreation priority thresholds ──────────────────────
+        // These are now user-configurable. Use the Settings properties at call sites.
+        // Kept as pass-through properties here for readability at call sites.
 
-        /// <summary>Rest level at or above which pawns are considered well-rested
-        /// and will prioritize recreation.</summary>
-        public const float WellRestedThreshold = 0.90f;
-
-        /// <summary>Recreation level at or above which it's considered "satisfied enough"
-        /// and the pawn can stop actively recreating.</summary>
-        public const float RecSatisfiedThreshold = 0.90f;
+        public static float ExhaustedRestThreshold  => CaravanRecreation_Mod.Settings.exhaustedRestThreshold;
+        public static float WellRestedThreshold     => CaravanRecreation_Mod.Settings.wellRestedThreshold;
+        public static float RecSatisfiedThreshold   => CaravanRecreation_Mod.Settings.recSatisfiedThreshold;
 
         // ── Item classification ─────────────────────────────────────────
 
@@ -200,7 +197,7 @@ namespace CaravanRecreation
             return entry.allowedForJoy;
         }
 
-        // ── Caravan state helpers ───────────────────────────────────────
+         /// <summary>──
 
         /// <summary>
         /// Returns true if the caravan is actually moving this tick.
@@ -293,6 +290,28 @@ namespace CaravanRecreation
 
             return 0f;
         }
+
+        // ── Camp equipment scan ─────────────────────────────────────
+
+        /// <summary>
+        /// Scans caravan inventory once and returns every joy kind available from
+        /// carried equipment (books, instruments, games).
+        /// Call this once per caravan tick and pass the result into each pawn's
+        /// resting recreation handler — do not call per-pawn.
+        /// </summary>
+        public static List<JoyKindDef> BuildAvailableJoyKinds(Caravan caravan)
+        {
+            List<JoyKindDef> result = new List<JoyKindDef>();
+            foreach (Thing item in CaravanInventoryUtility.AllInventoryItems(caravan))
+            {
+                JoyKindDef kind = GetEquipmentJoyKind(item);
+                if (kind != null && !result.Contains(kind))
+                    result.Add(kind);
+            }
+            return result;
+        }
+
+        // ── Caravan state helpers ─────────────────────────────────────
 
         /// <summary>
         /// Tries to find and consume a recreational drug from the caravan inventory,

@@ -49,7 +49,13 @@ namespace CaravanRecreation
             List<Pawn> ablePawns = RecreationUtility.GetAblePawns(caravan);
             if (ablePawns.Count == 0) return;
 
-            // Lazy-init inventory caches to avoid re-scanning per pawn
+            // Build the equipment joy kinds list once per tick, not once per pawn.
+            // Only needed when stopped; skip the scan entirely while moving.
+            List<JoyKindDef> availableJoyKinds = isMoving
+                ? null
+                : RecreationUtility.BuildAvailableJoyKinds(caravan);
+
+            // Lazy-init consumable caches to avoid re-scanning inventory per pawn.
             bool? hasJoyFood = null;
             bool? hasJoyDrugs = null;
 
@@ -64,10 +70,10 @@ namespace CaravanRecreation
                 if (isMoving)
                     HandleMovingRecreation(pawn, caravan, joyNeed, tickNow, pawnOffset);
                 else
-                    HandleRestingRecreation(pawn, caravan, joyNeed, tickNow, pawnOffset);
+                    HandleRestingRecreation(pawn, caravan, joyNeed, tickNow, pawnOffset, availableJoyKinds);
 
                 // Consumables are a fallback for critically low joy regardless of movement state.
-                // They're non-renewable so the threshold is intentionally strict.
+                // They're non-renewable so gated behind per-type enables and thresholds.
                 HandleConsumables(pawn, caravan, joyNeed, tickNow, pawnOffset,
                     ref hasJoyFood, ref hasJoyDrugs);
             }
@@ -104,37 +110,45 @@ namespace CaravanRecreation
         /// <summary>
         /// Handles joy food and drug consumption as a fallback when joy is critically low.
         /// Runs regardless of movement state — pawns will eat chocolate on the march or in camp.
-        /// These are non-renewable items so the joy threshold is intentionally strict.
+        /// Each consumable type is independently gated by its settings enable flag and threshold.
         /// </summary>
         private static void HandleConsumables(Pawn pawn, Caravan caravan,
             Need_Joy joyNeed, int tickNow, int pawnOffset,
             ref bool? hasJoyFood, ref bool? hasJoyDrugs)
         {
             if ((tickNow + pawnOffset) % RecreationUtility.ConsumableIntervalTicks != 0) return;
-            if (joyNeed.CurLevel >= RecreationUtility.ConsumptionRecThreshold) return;
+
+            var settings = CaravanRecreation_Mod.Settings;
+            if (settings == null) return;
 
             // JOY FOODS (chocolate, insect jelly, etc.)
-            if (!hasJoyFood.HasValue)
-                hasJoyFood = CaravanInventoryUtility.AllInventoryItems(caravan)
-                    .Any(t => RecreationUtility.IsJoyFood(t.def));
-
-            if (hasJoyFood.Value)
+            if (settings.enableJoyFood && joyNeed.CurLevel < RecreationUtility.JoyFoodThreshold)
             {
-                float gained = RecreationUtility.TryConsumeJoyFood(pawn, caravan);
-                if (gained > 0f)
-                    hasJoyFood = null; // invalidate — one item was consumed
+                if (!hasJoyFood.HasValue)
+                    hasJoyFood = CaravanInventoryUtility.AllInventoryItems(caravan)
+                        .Any(t => RecreationUtility.IsJoyFood(t.def));
+
+                if (hasJoyFood.Value)
+                {
+                    float gained = RecreationUtility.TryConsumeJoyFood(pawn, caravan);
+                    if (gained > 0f)
+                        hasJoyFood = null; // invalidate — one item was consumed
+                }
             }
 
-            // RECREATIONAL DRUGS (per drug policy)
-            if (!hasJoyDrugs.HasValue)
-                hasJoyDrugs = CaravanInventoryUtility.AllInventoryItems(caravan)
-                    .Any(t => RecreationUtility.IsJoyDrug(t.def));
-
-            if (hasJoyDrugs.Value)
+            // RECREATIONAL DRUGS (per pawn drug policy)
+            if (settings.enableJoyDrugs && joyNeed.CurLevel < RecreationUtility.JoyDrugThreshold)
             {
-                float gained = RecreationUtility.TryConsumeJoyDrug(pawn, caravan);
-                if (gained > 0f)
-                    hasJoyDrugs = null;
+                if (!hasJoyDrugs.HasValue)
+                    hasJoyDrugs = CaravanInventoryUtility.AllInventoryItems(caravan)
+                        .Any(t => RecreationUtility.IsJoyDrug(t.def));
+
+                if (hasJoyDrugs.Value)
+                {
+                    float gained = RecreationUtility.TryConsumeJoyDrug(pawn, caravan);
+                    if (gained > 0f)
+                        hasJoyDrugs = null;
+                }
             }
         }
 
@@ -154,7 +168,7 @@ namespace CaravanRecreation
         /// get fulfilled rather than rest always winning.
         /// </summary>
         private static void HandleRestingRecreation(Pawn pawn, Caravan caravan,
-            Need_Joy joyNeed, int tickNow, int pawnOffset)
+            Need_Joy joyNeed, int tickNow, int pawnOffset, List<JoyKindDef> availableJoyKinds)
         {
             if ((tickNow + pawnOffset) % RecreationUtility.CampRecIntervalTicks != 0) return;
 
@@ -185,40 +199,20 @@ namespace CaravanRecreation
             }
             else
             {
-                // PRIORITY 3: Tired (rest < 90%) → recreate until recreation is high enough
+                // PRIORITY 3: Tired (rest < configured threshold) →
+                // recreate while joy is low, otherwise let vanilla handle rest
                 if (joyLevel < RecreationUtility.RecSatisfiedThreshold)
-                {
                     shouldRecreate = true;
-                }
-                // else: recreation is fine, let vanilla handle rest
             }
 
             if (!shouldRecreate) return;
 
-            // ── Grant camp recreation from carried equipment ──
-            List<Thing> inventory = CaravanInventoryUtility.AllInventoryItems(caravan);
-            List<JoyKindDef> availableJoyKinds = new List<JoyKindDef>();
+            // availableJoyKinds was built once for this tick in Postfix
+            if (availableJoyKinds == null || availableJoyKinds.Count == 0) return;
 
-            // Scan all inventory items for recreation equipment,
-            // unwrapping MinifiedThings to find the real building def inside.
-            foreach (Thing item in inventory)
-            {
-                JoyKindDef kind = RecreationUtility.GetEquipmentJoyKind(item);
-                if (kind != null && !availableJoyKinds.Contains(kind))
-                    availableJoyKinds.Add(kind);
-            }
-
-            // Pick the type the pawn is least bored of
-            if (availableJoyKinds.Count > 0)
-            {
-                JoyKindDef bestKind = PickLeastBoredJoyKind(pawn, availableJoyKinds);
-                if (bestKind != null)
-                {
-                    RecreationUtility.GainJoy(pawn,
-                        RecreationUtility.CampEquipmentJoyGain,
-                        bestKind);
-                }
-            }
+            JoyKindDef bestKind = PickLeastBoredJoyKind(pawn, availableJoyKinds);
+            if (bestKind != null)
+                RecreationUtility.GainJoy(pawn, RecreationUtility.CampEquipmentJoyGain, bestKind);
         }
 
         // ── Vehicle passenger reading ───────────────────────────────────
