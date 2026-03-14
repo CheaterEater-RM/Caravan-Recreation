@@ -35,8 +35,9 @@ namespace CaravanRecreation
         /// <summary>Joy gained from passive sightseeing per interval (smaller than camp).</summary>
         public const float SightseeingJoyGain = 0.025f;
 
-        /// <summary>Joy gained from camp recreation with equipment per interval.</summary>
-        public const float CampEquipmentJoyGain = 0.05f;
+        /// <summary>Joy gained from camp entertainment with equipment per interval.
+        /// Intentionally below vanilla's 5% stopped rate — equipment supplements, not doubles.</summary>
+        public const float CampEquipmentJoyGain = 0.03f;
 
         /// <summary>Joy gained from vehicle passenger reading per interval.</summary>
         public const float VehicleReadingJoyGain = 0.04f;

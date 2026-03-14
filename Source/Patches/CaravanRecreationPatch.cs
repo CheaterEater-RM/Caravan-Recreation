@@ -10,33 +10,90 @@ using Verse;
 namespace CaravanRecreation
 {
     /// <summary>
-    /// Main Harmony patch on Caravan_NeedsTracker.TrySatisfyPawnsNeeds.
-    /// This fires every caravan tick and is where we layer in additional
-    /// recreation sources beyond the vanilla Solitary/Social.
+    /// Patches on Caravan_NeedsTracker that together replace vanilla joy/rest handling
+    /// for pawns actively using camp entertainment equipment.
     ///
-    /// Recreation sources provided:
+    /// Execution order each caravan tick:
+    ///   1. Prefix on TrySatisfyPawnsNeeds  — pre-computes which pawns are entertaining
+    ///      this tick and populates ActiveEntertainers. Also builds availableJoyKinds once.
+    ///   2. Vanilla loops per pawn:
+    ///        a. Prefix on TrySatisfyRestNeed — if pawn is in ActiveEntertainers, skip rest gain
+    ///        b. Prefix on TrySatisfyJoyNeed  — if pawn is in ActiveEntertainers, skip vanilla
+    ///           joy and grant our equipment joy instead
+    ///   3. Postfix on TrySatisfyPawnsNeeds — handles sightseeing (moving) and consumables,
+    ///      then clears ActiveEntertainers for next tick.
+    ///
+    /// When equipment is NOT available or our priority system decides the pawn should sleep,
+    /// vanilla rest and joy run completely unmodified.
+    ///
+    /// Entertainment sources provided:
     ///   WHILE MOVING:
-    ///     1. Passive sightseeing (Meditative/Solitary) - small, constant
+    ///     1. Passive sightseeing (Meditative) — small constant joy from new landscapes
     ///
-    ///   WHILE RESTING (stopped):
-    ///     Recreation and rest are handled as separate concerns with a priority system:
-    ///       - Rest &lt;= 5%:  Skip recreation entirely, pawn collapses to sleep
-    ///       - Rest &gt;= 90%: Do recreation continuously (not tired)
-    ///       - Rest &lt; 90%:  Do recreation until recreation reaches 90%, then rest
-    ///       - Rest &gt;= 90% AND recreation &gt;= 90%: Recreate during the day, rest at night
-    ///     2. Equipment-based camp recreation (Reading, Gaming, Music, etc.)
+    ///   WHILE STOPPED — equipment active (replaces vanilla joy + rest this tick):
+    ///     2. Equipment-based camp entertainment (Reading, Gaming, Music, etc.)
     ///
-    ///   MOVING OR STOPPED (fallback when joy is critically low):
-    ///     3. Consumable joy foods like chocolate (Gluttonous) - uses inventory
-    ///     4. Recreational drugs per drug policy (Chemical) - uses inventory
-    ///     These are non-renewable, so they only trigger below ConsumptionRecThreshold.
+    ///   WHILE STOPPED — no equipment (vanilla runs unchanged):
+    ///     Vanilla Meditative/Social joy at 10%/hr, normal rest gain
+    ///
+    ///   MOVING OR STOPPED (fallback when joy is critically low, settings-gated):
+    ///     3. Consumable joy foods like chocolate (Gluttonous)
+    ///     4. Recreational drugs per drug policy (Chemical)
     ///
     ///   VEHICLE PASSENGERS (soft dependency on Vehicle Framework):
     ///     5. Reading books while riding as a passenger
     /// </summary>
     [HarmonyPatch(typeof(Caravan_NeedsTracker), "TrySatisfyPawnsNeeds")]
-    internal static class Patch_CaravanRecreation
+    internal static class Patch_TrySatisfyPawnsNeeds
     {
+        // Pawns actively entertaining this tick — populated by Prefix, consumed by inner
+        // patches, cleared by Postfix. Main-thread only; no locking needed.
+        internal static readonly HashSet<int> ActiveEntertainers = new HashSet<int>();
+
+        // Available joy kinds from equipment — built once per tick in Prefix.
+        internal static List<JoyKindDef> AvailableJoyKinds = null;
+
+        // ── Prefix: pre-compute who entertains this tick ────────────────
+
+        [HarmonyPrefix]
+        public static void Prefix(Caravan_NeedsTracker __instance)
+        {
+            ActiveEntertainers.Clear();
+            AvailableJoyKinds = null;
+
+            Caravan caravan = __instance.caravan;
+            if (caravan == null) return;
+            if (RecreationUtility.IsCaravanMoving(caravan)) return;
+
+            // Build equipment list once. If empty, nothing to do — vanilla runs for all pawns.
+            List<JoyKindDef> joyKinds = RecreationUtility.BuildAvailableJoyKinds(caravan);
+            if (joyKinds.Count == 0) return;
+
+            int tickNow = Find.TickManager.TicksGame;
+
+            foreach (Pawn pawn in RecreationUtility.GetAblePawns(caravan))
+            {
+                Need_Joy joyNeed = pawn.needs?.joy;
+                if (joyNeed == null) continue;
+                if (joyNeed.CurLevel >= 0.95f) continue;
+
+                // Only claim this pawn if their hash interval is due this tick.
+                // Mirrors vanilla's IsHashIntervalTick(1250) gate in TrySatisfyJoyNeed.
+                if (!pawn.IsHashIntervalTick(RecreationUtility.CampRecIntervalTicks)) continue;
+
+                if (!ShouldEntertainThisTick(pawn, caravan, joyNeed))  continue;
+
+                // This pawn will be entertained — register them.
+                ActiveEntertainers.Add(pawn.thingIDNumber);
+            }
+
+            // Only cache kinds if at least one pawn is entertaining.
+            if (ActiveEntertainers.Count > 0)
+                AvailableJoyKinds = joyKinds;
+        }
+
+        // ── Postfix: sightseeing + consumables + cleanup ─────────────────
+
         [HarmonyPostfix]
         public static void Postfix(Caravan_NeedsTracker __instance)
         {
@@ -49,13 +106,6 @@ namespace CaravanRecreation
             List<Pawn> ablePawns = RecreationUtility.GetAblePawns(caravan);
             if (ablePawns.Count == 0) return;
 
-            // Build the equipment joy kinds list once per tick, not once per pawn.
-            // Only needed when stopped; skip the scan entirely while moving.
-            List<JoyKindDef> availableJoyKinds = isMoving
-                ? null
-                : RecreationUtility.BuildAvailableJoyKinds(caravan);
-
-            // Lazy-init consumable caches to avoid re-scanning inventory per pawn.
             bool? hasJoyFood = null;
             bool? hasJoyDrugs = null;
 
@@ -68,49 +118,81 @@ namespace CaravanRecreation
                 int pawnOffset = pawn.thingIDNumber;
 
                 if (isMoving)
-                    HandleMovingRecreation(pawn, caravan, joyNeed, tickNow, pawnOffset);
-                else
-                    HandleRestingRecreation(pawn, caravan, joyNeed, tickNow, pawnOffset, availableJoyKinds);
+                    HandleSightseeing(pawn, caravan, joyNeed, tickNow, pawnOffset);
 
-                // Consumables are a fallback for critically low joy regardless of movement state.
-                // They're non-renewable so gated behind per-type enables and thresholds.
                 HandleConsumables(pawn, caravan, joyNeed, tickNow, pawnOffset,
                     ref hasJoyFood, ref hasJoyDrugs);
             }
 
-            // Vehicle passenger reading (soft dependency check)
+            // Vehicle passenger reading (soft dependency)
             if (isMoving && HarmonyPatches.VehicleFrameworkLoaded)
             {
                 bool? hasBooks = null;
                 HandleVehiclePassengerReading(caravan, tickNow, ref hasBooks);
             }
+
+            // Clear for next tick — must happen after all inner patches have run.
+            ActiveEntertainers.Clear();
+            AvailableJoyKinds = null;
         }
 
-        // ── Moving recreation ───────────────────────────────────────────
+        // ── Priority logic (shared between Prefix and tests) ────────────
 
-        private static void HandleMovingRecreation(Pawn pawn, Caravan caravan,
+        /// <summary>
+        /// Returns true if this pawn should be entertained (not sleeping) this tick.
+        /// Does not check equipment availability or tick intervals — caller handles those.
+        ///
+        /// Priority 1: Rest at or below exhausted threshold → always sleep, never entertain
+        /// Priority 2: Well-rested, joy not yet satisfied → entertain
+        /// Priority 3: Tired, joy not yet satisfied → entertain until joy reaches threshold
+        /// Priority 4: Both needs satisfied → entertain during day, sleep at night
+        /// </summary>
+        internal static bool ShouldEntertainThisTick(Pawn pawn, Caravan caravan, Need_Joy joyNeed)
+        {
+            Need_Rest restNeed = pawn.needs?.rest;
+            float restLevel = restNeed?.CurLevel ?? 1.0f;
+            float joyLevel = joyNeed.CurLevel;
+
+            if (restLevel <= RecreationUtility.ExhaustedRestThreshold)
+                return false;
+
+            if (restLevel >= RecreationUtility.WellRestedThreshold)
+            {
+                if (joyLevel >= RecreationUtility.RecSatisfiedThreshold)
+                    // Both satisfied — entertain during day only
+                    return !CaravanNightRestUtility.RestingNowAt(caravan.Tile);
+                else
+                    // Well-rested, joy low — entertain
+                    return true;
+            }
+            else
+            {
+                // Tired — only entertain if joy still needs filling
+                return joyLevel < RecreationUtility.RecSatisfiedThreshold;
+            }
+        }
+
+        // ── Sightseeing (moving only) ───────────────────────────────────
+
+        private static void HandleSightseeing(Pawn pawn, Caravan caravan,
             Need_Joy joyNeed, int tickNow, int pawnOffset)
         {
-            // PASSIVE SIGHTSEEING - small Meditative joy from traveling through new landscapes
-            if ((tickNow + pawnOffset) % RecreationUtility.SightseeingIntervalTicks == 0)
-            {
-                JoyKindDef meditativeKind = DefDatabase<JoyKindDef>.GetNamedSilentFail("Meditative");
-                if (meditativeKind != null)
-                {
-                    float biomeFactor = GetBiomeSightseeingFactor(caravan.Tile);
-                    RecreationUtility.GainJoy(pawn,
-                        RecreationUtility.SightseeingJoyGain * biomeFactor,
-                        meditativeKind);
-                }
-            }
+            if ((tickNow + pawnOffset) % RecreationUtility.SightseeingIntervalTicks != 0) return;
+
+            JoyKindDef meditativeKind = DefDatabase<JoyKindDef>.GetNamedSilentFail("Meditative");
+            if (meditativeKind == null) return;
+
+            float biomeFactor = GetBiomeSightseeingFactor(caravan.Tile);
+            RecreationUtility.GainJoy(pawn,
+                RecreationUtility.SightseeingJoyGain * biomeFactor,
+                meditativeKind);
         }
 
         // ── Consumables (moving or stopped) ────────────────────────────
 
         /// <summary>
-        /// Handles joy food and drug consumption as a fallback when joy is critically low.
-        /// Runs regardless of movement state — pawns will eat chocolate on the march or in camp.
-        /// Each consumable type is independently gated by its settings enable flag and threshold.
+        /// Fallback consumable use when joy is critically low.
+        /// Each type is independently gated by its settings flag and threshold.
         /// </summary>
         private static void HandleConsumables(Pawn pawn, Caravan caravan,
             Need_Joy joyNeed, int tickNow, int pawnOffset,
@@ -121,7 +203,6 @@ namespace CaravanRecreation
             var settings = CaravanRecreation_Mod.Settings;
             if (settings == null) return;
 
-            // JOY FOODS (chocolate, insect jelly, etc.)
             if (settings.enableJoyFood && joyNeed.CurLevel < RecreationUtility.JoyFoodThreshold)
             {
                 if (!hasJoyFood.HasValue)
@@ -131,12 +212,10 @@ namespace CaravanRecreation
                 if (hasJoyFood.Value)
                 {
                     float gained = RecreationUtility.TryConsumeJoyFood(pawn, caravan);
-                    if (gained > 0f)
-                        hasJoyFood = null; // invalidate — one item was consumed
+                    if (gained > 0f) hasJoyFood = null;
                 }
             }
 
-            // RECREATIONAL DRUGS (per pawn drug policy)
             if (settings.enableJoyDrugs && joyNeed.CurLevel < RecreationUtility.JoyDrugThreshold)
             {
                 if (!hasJoyDrugs.HasValue)
@@ -146,73 +225,9 @@ namespace CaravanRecreation
                 if (hasJoyDrugs.Value)
                 {
                     float gained = RecreationUtility.TryConsumeJoyDrug(pawn, caravan);
-                    if (gained > 0f)
-                        hasJoyDrugs = null;
+                    if (gained > 0f) hasJoyDrugs = null;
                 }
             }
-        }
-
-        // ── Resting recreation ──────────────────────────────────────────
-
-        /// <summary>
-        /// Handles recreation while the caravan is stopped.
-        /// Uses a priority system to determine whether to grant recreation:
-        ///
-        /// Priority 1: Rest &lt;= 5%  - No recreation (too exhausted, sleep immediately)
-        /// Priority 2: Rest &gt;= 90% - Always recreate (well-rested, no need to sleep yet)
-        /// Priority 3: Rest &lt; 90%  - Recreate until recreation &gt;= 90%, then let them rest
-        /// Priority 4: Rest &gt;= 90% AND Recreation &gt;= 90% - Recreate during day, rest at night
-        ///
-        /// The key insight is that vanilla caravans handle rest gain internally.
-        /// Our job is to ALSO grant recreation when appropriate, so both needs
-        /// get fulfilled rather than rest always winning.
-        /// </summary>
-        private static void HandleRestingRecreation(Pawn pawn, Caravan caravan,
-            Need_Joy joyNeed, int tickNow, int pawnOffset, List<JoyKindDef> availableJoyKinds)
-        {
-            if ((tickNow + pawnOffset) % RecreationUtility.CampRecIntervalTicks != 0) return;
-
-            Need_Rest restNeed = pawn.needs?.rest;
-            float restLevel = restNeed?.CurLevel ?? 1.0f;
-            float joyLevel = joyNeed.CurLevel;
-
-            // ── PRIORITY 1: Completely exhausted → skip recreation, sleep immediately ──
-            if (restLevel <= RecreationUtility.ExhaustedRestThreshold)
-                return;
-
-            // ── Determine if we should be doing recreation right now ──
-            bool shouldRecreate = false;
-
-            if (restLevel >= RecreationUtility.WellRestedThreshold)
-            {
-                if (joyLevel >= RecreationUtility.RecSatisfiedThreshold)
-                {
-                    // PRIORITY 4: Both needs high → day/night cycle
-                    // Recreate during daylight, rest at night
-                    shouldRecreate = IsDaylightAtTile(caravan.Tile);
-                }
-                else
-                {
-                    // PRIORITY 2: Well rested but recreation not full → always recreate
-                    shouldRecreate = true;
-                }
-            }
-            else
-            {
-                // PRIORITY 3: Tired (rest < configured threshold) →
-                // recreate while joy is low, otherwise let vanilla handle rest
-                if (joyLevel < RecreationUtility.RecSatisfiedThreshold)
-                    shouldRecreate = true;
-            }
-
-            if (!shouldRecreate) return;
-
-            // availableJoyKinds was built once for this tick in Postfix
-            if (availableJoyKinds == null || availableJoyKinds.Count == 0) return;
-
-            JoyKindDef bestKind = PickLeastBoredJoyKind(pawn, availableJoyKinds);
-            if (bestKind != null)
-                RecreationUtility.GainJoy(pawn, RecreationUtility.CampEquipmentJoyGain, bestKind);
         }
 
         // ── Vehicle passenger reading ───────────────────────────────────
@@ -220,8 +235,6 @@ namespace CaravanRecreation
         private static void HandleVehiclePassengerReading(Caravan caravan, int tickNow,
             ref bool? hasBooks)
         {
-            // Note: no outer tick gate here. VehiclePassengerHelper applies per-pawn offsets
-            // so each reader fires on their own staggered tick, not all on the same tick.
             try
             {
                 VehiclePassengerHelper.TryGrantPassengerReading(caravan, tickNow, ref hasBooks);
@@ -236,56 +249,24 @@ namespace CaravanRecreation
 
         // ── Helpers ─────────────────────────────────────────────────────
 
-        /// <summary>
-        /// Checks if it's currently daylight at the given world tile.
-        /// Uses the world's longitude-based sun cycle.
-        /// </summary>
-        private static bool IsDaylightAtTile(int tile)
-        {
-            if (tile < 0) return true;
-
-            try
-            {
-                Vector2 lonLat = Find.WorldGrid.LongLatOf(tile);
-                float hourOfDay = GenDate.HourFloat(Find.TickManager.TicksAbs, lonLat.x);
-
-                // Consider 6 AM to 9 PM as "daylight" broadly
-                return hourOfDay >= 6f && hourOfDay < 21f;
-            }
-            catch
-            {
-                return true;
-            }
-        }
-
-        /// <summary>
-        /// Biome-based multiplier for sightseeing joy.
-        /// Uses the tile's rainfall as a proxy for visual interest.
-        /// </summary>
         private static float GetBiomeSightseeingFactor(int tile)
         {
             if (tile < 0) return 1.0f;
-
             try
             {
                 Tile worldTile = Find.WorldGrid[tile];
                 if (worldTile == null) return 1.0f;
-
                 float rainfallFactor = worldTile.rainfall / 2000f;
-                float factor = 0.5f + Mathf.Min(rainfallFactor, 1.0f);
-
-                return Mathf.Clamp(factor, 0.5f, 1.5f);
+                return Mathf.Clamp(0.5f + Mathf.Min(rainfallFactor, 1.0f), 0.5f, 1.5f);
             }
-            catch
+            catch (Exception ex)
             {
+                Log.ErrorOnce($"[CaravanRecreation] Biome factor error for tile {tile}: {ex.Message}",
+                    "CaravanRecBiomeError".GetHashCode());
                 return 1.0f;
             }
         }
 
-        /// <summary>
-        /// Picks the JoyKindDef from the available list that the pawn has
-        /// the lowest tolerance for (will benefit most from).
-        /// </summary>
         private static JoyKindDef PickLeastBoredJoyKind(Pawn pawn, List<JoyKindDef> available)
         {
             Need_Joy joyNeed = pawn.needs?.joy;
@@ -304,10 +285,61 @@ namespace CaravanRecreation
                 }
             }
 
-            // Don't use a type the pawn is completely bored of
-            if (lowestTolerance >= 0.95f) return null;
+            return lowestTolerance >= 0.95f ? null : best;
+        }
 
-            return best;
+        // ── Exposed for inner patches ────────────────────────────────────
+
+        internal static void GrantEquipmentJoy(Pawn pawn)
+        {
+            if (AvailableJoyKinds == null) return;
+            JoyKindDef bestKind = PickLeastBoredJoyKind(pawn, AvailableJoyKinds);
+            if (bestKind != null)
+                RecreationUtility.GainJoy(pawn, RecreationUtility.CampEquipmentJoyGain, bestKind);
+        }
+    }
+
+    // ── Suppress vanilla joy for active entertainers ────────────────────
+
+    /// <summary>
+    /// When a pawn is actively using camp equipment this tick, skip vanilla's
+    /// Meditative/Social joy grant and replace it with our equipment joy.
+    /// When no equipment is active, vanilla runs unchanged.
+    /// </summary>
+    [HarmonyPatch(typeof(Caravan_NeedsTracker), "TrySatisfyJoyNeed",
+        new[] { typeof(Pawn), typeof(Need_Joy), typeof(int) })]
+    internal static class Patch_TrySatisfyJoyNeed
+    {
+        [HarmonyPrefix]
+        public static bool Prefix(Pawn pawn)
+        {
+            if (!Patch_TrySatisfyPawnsNeeds.ActiveEntertainers.Contains(pawn.thingIDNumber))
+                return true; // not entertaining — run vanilla normally
+
+            // Grant our equipment joy in place of vanilla's Meditative/Social
+            Patch_TrySatisfyPawnsNeeds.GrantEquipmentJoy(pawn);
+            return false; // skip vanilla joy
+        }
+    }
+
+    // ── Suppress rest gain for active entertainers ──────────────────────
+
+    /// <summary>
+    /// When a pawn is actively using camp equipment this tick, skip rest gain.
+    /// Pawns are either sleeping or entertaining — not both simultaneously.
+    /// When no equipment is active, vanilla rest runs unchanged.
+    /// </summary>
+    [HarmonyPatch(typeof(Caravan_NeedsTracker), "TrySatisfyRestNeed",
+        new[] { typeof(Pawn), typeof(Need_Rest), typeof(int) })]
+    internal static class Patch_TrySatisfyRestNeed
+    {
+        [HarmonyPrefix]
+        public static bool Prefix(Pawn pawn)
+        {
+            if (!Patch_TrySatisfyPawnsNeeds.ActiveEntertainers.Contains(pawn.thingIDNumber))
+                return true; // not entertaining — run vanilla rest normally
+
+            return false; // skip rest gain — pawn is entertaining, not sleeping
         }
     }
 }

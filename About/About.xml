@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ModMetaData>
-  <n>Caravan Recreation</n>
+  <name>Caravan Recreation</name>
   <author>CheaterEater</author>
   <packageId>CheaterEater.CaravanRecreation</packageId>
   <supportedVersions>
