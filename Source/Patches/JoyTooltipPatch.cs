@@ -121,14 +121,14 @@ namespace CaravanRecreation
                     }
                     else
                     {
-                        sb.AppendLine("Well-rested, actively recreating");
+                        sb.AppendLine("Well-rested, actively entertaining");
                     }
                 }
                 else
                 {
                     if (joyLevel < RecreationUtility.RecSatisfiedThreshold)
                     {
-                        sb.AppendLine("Recreating before resting");
+                        sb.AppendLine("Entertaining before resting");
                     }
                     else
                     {
