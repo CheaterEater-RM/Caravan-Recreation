@@ -41,6 +41,9 @@ namespace CaravanRecreation
             {
                 sb.AppendLine("Traveling: sightseeing");
 
+                if (RecreationUtility.HasSocialCompany(caravan))
+                    sb.AppendLine("Socializing while traveling");
+
                 // Check what consumables are available
                 List<Thing> inventory = CaravanInventoryUtility.AllInventoryItems(caravan);
 

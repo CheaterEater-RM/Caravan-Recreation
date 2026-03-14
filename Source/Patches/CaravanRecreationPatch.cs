@@ -29,6 +29,7 @@ namespace CaravanRecreation
     /// Entertainment sources:
     ///   WHILE MOVING:
     ///     1. Passive sightseeing (Meditative) — small constant joy
+    ///     2. Travelling socialising (Social) — reduced rate, requires 2+ conscious pawns
     ///
     ///   WHILE STOPPED — equipment active (replaces vanilla joy + rest):
     ///     2. Equipment joy, quality-scaled via vanilla formula:
@@ -59,16 +60,26 @@ namespace CaravanRecreation
         internal static Dictionary<JoyKindDef, float> AvailableJoyKinds = null;
 
         // ── Prefix: pre-compute who entertains this tick ────────────────
+        // Also pre-compute whether moving social is available this tick.
+        internal static bool MovingSocialAvailable = false;
 
         [HarmonyPrefix]
         public static void Prefix(Caravan_NeedsTracker __instance)
         {
             ActiveEntertainers.Clear();
             AvailableJoyKinds = null;
+            MovingSocialAvailable = false;
 
             Caravan caravan = __instance.caravan;
             if (caravan == null) return;
-            if (RecreationUtility.IsCaravanMoving(caravan)) return;
+
+            if (RecreationUtility.IsCaravanMoving(caravan))
+            {
+                // Pre-compute social eligibility once for this tick.
+                // Mirrors vanilla's 2+ conscious humanlike pawn requirement.
+                MovingSocialAvailable = RecreationUtility.HasSocialCompany(caravan);
+                return;
+            }
 
             // Build equipment map once. If empty, nothing to override — vanilla runs.
             Dictionary<JoyKindDef, float> joyKinds =
@@ -122,7 +133,10 @@ namespace CaravanRecreation
                 int pawnOffset = pawn.thingIDNumber;
 
                 if (isMoving)
+                {
                     HandleSightseeing(pawn, caravan, joyNeed, tickNow, pawnOffset);
+                    HandleMovingSocial(pawn, joyNeed, tickNow, pawnOffset);
+                }
 
                 HandleConsumables(pawn, caravan, joyNeed, tickNow, pawnOffset,
                     ref hasJoyFood, ref hasJoyDrugs);
@@ -137,6 +151,7 @@ namespace CaravanRecreation
             // Clear for next tick — must happen after all inner patches have run.
             ActiveEntertainers.Clear();
             AvailableJoyKinds = null;
+            MovingSocialAvailable = false;
         }
 
         // ── Priority logic ──────────────────────────────────────────────
@@ -185,6 +200,27 @@ namespace CaravanRecreation
             RecreationUtility.GainJoy(pawn,
                 RecreationUtility.SightseeingJoyGain * biomeFactor,
                 meditativeKind);
+        }
+
+        // ── Moving social (moving only) ─────────────────────────────────
+
+        /// <summary>
+        /// Grants reduced-rate Social joy to pawns travelling together.
+        /// Requires 2+ conscious humanlike pawns (mirrors vanilla's stopped Social check).
+        /// Rate is half of vanilla's stopped Social rate — talking while marching
+        /// is less leisurely than sitting around a campfire.
+        /// </summary>
+        private static void HandleMovingSocial(Pawn pawn,
+            Need_Joy joyNeed, int tickNow, int pawnOffset)
+        {
+            if (!MovingSocialAvailable) return;
+            if ((tickNow + pawnOffset) % RecreationUtility.SightseeingIntervalTicks != 0) return;
+
+            if (joyNeed.tolerances.BoredOf(JoyKindDefOf.Social)) return;
+
+            RecreationUtility.GainJoy(pawn,
+                RecreationUtility.MovingSocialJoyGain,
+                JoyKindDefOf.Social);
         }
 
         // ── Consumables (moving or stopped) ────────────────────────────

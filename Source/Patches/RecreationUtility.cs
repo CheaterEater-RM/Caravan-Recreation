@@ -52,6 +52,13 @@ namespace CaravanRecreation
         /// <summary>Joy gained from vehicle passenger reading per interval.</summary>
         public const float VehicleReadingJoyGain = 0.04f;
 
+        /// <summary>
+        /// Social joy granted per interval while moving with 2+ conscious pawns.
+        /// Half of vanilla's stopped Social rate (0.18) — marching conversation
+        /// is less leisurely than a proper social break.
+        /// </summary>
+        public const float MovingSocialJoyGain = 0.09f;
+
         // ── Consumable and priority thresholds ──────────────────────────
         // All configurable via Settings. Pass-through properties for readable call sites.
 
@@ -248,6 +255,22 @@ namespace CaravanRecreation
         public static bool IsCaravanMoving(Caravan caravan)
         {
             return caravan.pather?.MovingNow == true;
+        }
+
+        /// <summary>
+        /// Returns true if the caravan has at least 2 conscious, living humanlike pawns.
+        /// Mirrors vanilla's Social joy eligibility check in GetAvailableJoyKindsFor.
+        /// </summary>
+        public static bool HasSocialCompany(Caravan caravan)
+        {
+            int count = 0;
+            foreach (Pawn pawn in caravan.PawnsListForReading)
+            {
+                if (pawn.Dead || pawn.Downed || pawn.InMentalState) continue;
+                if (!pawn.RaceProps.Humanlike) continue;
+                if (++count >= 2) return true;
+            }
+            return false;
         }
 
         /// <summary>
