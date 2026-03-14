@@ -85,7 +85,8 @@ namespace CaravanRecreation
                     t.GetInnerIfMinified()?.def ?? t.def));
                 if (hasBooks) campActivities.Add("reading");
 
-                bool hasGames = inventory.Any(t => RecreationUtility.IsPortableGame(t));
+                bool hasGames = inventory.Any(t => RecreationUtility.IsPortableGameDef(
+                    t.GetInnerIfMinified()?.def ?? t.def));
                 if (hasGames) campActivities.Add("games");
 
                 bool hasInstruments = inventory.Any(t => RecreationUtility.IsInstrument(
