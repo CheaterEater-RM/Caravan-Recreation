@@ -39,7 +39,7 @@ namespace CaravanRecreation
 
             if (isMoving)
             {
-                sb.AppendLine("Traveling: sightseeing");
+                sb.AppendLine("Appreciating the scenery while traveling");
 
                 if (RecreationUtility.HasSocialCompany(caravan))
                     sb.AppendLine("Socializing while traveling");
@@ -84,17 +84,20 @@ namespace CaravanRecreation
                 List<Thing> inventory = CaravanInventoryUtility.AllInventoryItems(caravan);
                 List<string> campActivities = new List<string>();
 
-                bool hasBooks = inventory.Any(t => RecreationUtility.IsBook(
-                    t.GetInnerIfMinified()?.def ?? t.def));
-                if (hasBooks) campActivities.Add("reading");
+                // Check each portable entertainment category using the unified detector.
+                // GetEquipmentJoyKind handles all building types, books, etc.
+                var joyKindsPresent = new System.Collections.Generic.HashSet<string>();
+                foreach (Thing t in inventory)
+                {
+                    JoyKindDef kind = RecreationUtility.GetEquipmentJoyKind(t);
+                    if (kind != null) joyKindsPresent.Add(kind.defName);
+                }
 
-                bool hasGames = inventory.Any(t => RecreationUtility.IsPortableGameDef(
-                    t.GetInnerIfMinified()?.def ?? t.def));
-                if (hasGames) campActivities.Add("games");
-
-                bool hasInstruments = inventory.Any(t => RecreationUtility.IsInstrument(
-                    t.GetInnerIfMinified()?.def ?? t.def));
-                if (hasInstruments) campActivities.Add("music");
+                if (joyKindsPresent.Contains("Reading"))         campActivities.Add("reading");
+                if (joyKindsPresent.Contains("Gaming_Cerebral")) campActivities.Add("cerebral games");
+                if (joyKindsPresent.Contains("Gaming_Dexterity"))campActivities.Add("dexterity games");
+                if (joyKindsPresent.Contains("Telescope"))       campActivities.Add("stargazing");
+                if (joyKindsPresent.Contains("HighCulture"))     campActivities.Add("music");
 
                 if (campActivities.Count > 0)
                 {

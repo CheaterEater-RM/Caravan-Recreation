@@ -106,26 +106,23 @@ namespace CaravanRecreation
         }
 
         /// <summary>
-        /// Returns true if this def is a recreation building with a gaming joy kind
-        /// (Gaming_Cerebral or Gaming_Dexterity).
+        /// Returns true if this def is a portable camp entertainment building.
+        /// Includes all recreation buildings with a joy kind EXCEPT power-dependent ones
+        /// (Television). Instruments are detected via their HighCulture joy kind on the
+        /// building, which is simpler and handles modded instruments correctly.
+        ///
+        /// Covers: horseshoes, hoopstone, Game-of-Ur, chess, poker, billiards,
+        ///         telescope, harp, harpsichord, piano.
+        /// Excludes: tube/flatscreen/megascreen TVs (require power).
         /// </summary>
-        public static bool IsPortableGameDef(ThingDef def)
+        public static bool IsPortableEntertainmentBuilding(ThingDef def)
         {
             if (def?.building?.joyKind == null) return false;
-            string name = def.building.joyKind.defName;
-            return name == "Gaming_Cerebral" || name == "Gaming_Dexterity";
-        }
-
-        /// <summary>
-        /// Returns true if this def has a musical instrument comp (provides HighCulture joy).
-        /// </summary>
-        public static bool IsInstrument(ThingDef def)
-        {
-            if (def?.comps == null) return false;
-            for (int i = 0; i < def.comps.Count; i++)
-                if (def.comps[i].compClass?.Name.Contains("Musical") == true)
-                    return true;
-            return false;
+            // Exclude anything that needs power to function
+            if (def.comps != null)
+                for (int i = 0; i < def.comps.Count; i++)
+                    if (def.comps[i] is CompProperties_Power) return false;
+            return true;
         }
 
         /// <summary>
@@ -139,10 +136,7 @@ namespace CaravanRecreation
             if (IsBook(def))
                 return DefDatabase<JoyKindDef>.GetNamedSilentFail("Reading");
 
-            if (IsInstrument(def))
-                return DefDatabase<JoyKindDef>.GetNamedSilentFail("HighCulture");
-
-            if (IsPortableGameDef(def))
+            if (IsPortableEntertainmentBuilding(def))
                 return def.building.joyKind;
 
             return null;
@@ -172,35 +166,14 @@ namespace CaravanRecreation
             if (inner is Book book)
                 return BaseJoyGainPerInterval * book.JoyFactor;
 
-            // Buildings with a joy kind: use JoyGainFactor stat + joyGainRate for kind
-            if (def.building?.joyKind != null)
-            {
-                float joyGainFactor = inner.GetStatValue(StatDefOf.JoyGainFactor);
-                float joyGainRate   = GetJoyGainRateForKind(def.building.joyKind);
-                return BaseJoyGainPerInterval * joyGainRate * joyGainFactor;
-            }
-
-            // Instruments: JoyGainFactor only (no separate joyGainRate in vanilla XML)
-            if (IsInstrument(def))
+            // All portable entertainment buildings: JoyGainFactor × joyGainRate.
+            // joyGainRate is baked into the stat baseline for most items (all 1.0 in XML);
+            // we read it from the building's actual JoyGainFactor stat which already
+            // encodes quality and the per-building base (e.g. poker/billiards base 1.3).
+            if (IsPortableEntertainmentBuilding(def))
                 return BaseJoyGainPerInterval * inner.GetStatValue(StatDefOf.JoyGainFactor);
 
             return BaseJoyGainPerInterval;
-        }
-
-        /// <summary>
-        /// Returns the joyGainRate XML value for a given joy kind.
-        /// Vanilla job defs default to 1.0 when the field is absent.
-        /// Gaming_Dexterity activities (horseshoes, hoopstone, billiards) use 1.3.
-        ///
-        /// We cannot distinguish billiards from chess by joyKind alone (both Gaming_Cerebral
-        /// and Gaming_Dexterity), so Gaming_Cerebral conservatively uses 1.0.
-        /// Modded items with unknown rates fall back to 1.0.
-        /// </summary>
-        private static float GetJoyGainRateForKind(JoyKindDef kind)
-        {
-            if (kind == null) return 1.0f;
-            if (kind.defName == "Gaming_Dexterity") return 1.3f;
-            return 1.0f;
         }
 
         // ── Camp equipment scan ─────────────────────────────────────────
