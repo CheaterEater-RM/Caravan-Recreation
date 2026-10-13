@@ -5,6 +5,7 @@
   <packageId>CheaterEater.CaravanRecreation</packageId>
   <supportedVersions>
     <li>1.6</li>
+    <li>1.7</li>
   </supportedVersions>
   <description>Expands caravan recreation beyond the vanilla Solitary and Social types. Pawns can now enjoy a variety of recreational activities while traveling and during rest stops.</description>
   <modVersion>1.0</modVersion>
