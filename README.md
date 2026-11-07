@@ -24,3 +24,7 @@ All recreation respects the tolerance system — variety still matters. Drug con
 ## License
 
 MIT
+
+## Documentation
+
+Design and engineering: [Metis' Garden — Caravan Recreation](https://github.com/ammerritt-gh/Metis-Garden/blob/main/garden/design/caravan-recreation/design-caravan-recreation.md) (`design-caravan-recreation`).
