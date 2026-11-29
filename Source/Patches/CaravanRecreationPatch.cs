@@ -64,7 +64,7 @@ namespace CaravanRecreation
         internal static bool MovingSocialAvailable = false;
 
         [HarmonyPrefix]
-        public static void Prefix(Caravan_NeedsTracker __instance)
+        public static void Prefix(Caravan_NeedsTracker __instance, int delta)
         {
             ActiveEntertainers.Clear();
             AvailableJoyKinds = null;
@@ -94,9 +94,9 @@ namespace CaravanRecreation
                 if (joyNeed == null) continue;
                 if (joyNeed.CurLevel >= 0.95f) continue;
 
-                // Mirror vanilla's IsHashIntervalTick(1250) gate in TrySatisfyJoyNeed
+                // Mirror vanilla's IsHashIntervalTick(1250, delta) gate in TrySatisfyJoyNeed
                 // so we only claim a pawn on ticks where vanilla would also have fired.
-                if (!pawn.IsHashIntervalTick(RecreationUtility.CampRecIntervalTicks)) continue;
+                if (!pawn.IsHashIntervalTick(RecreationUtility.CampRecIntervalTicks, delta)) continue;
 
                 if (!ShouldEntertainThisTick(pawn, caravan, joyNeed)) continue;
 
@@ -110,7 +110,7 @@ namespace CaravanRecreation
         // ── Postfix: sightseeing + consumables + cleanup ─────────────────
 
         [HarmonyPostfix]
-        public static void Postfix(Caravan_NeedsTracker __instance)
+        public static void Postfix(Caravan_NeedsTracker __instance, int delta)
         {
             Caravan caravan = __instance.caravan;
             if (caravan == null) return;
@@ -134,18 +134,18 @@ namespace CaravanRecreation
 
                 if (isMoving)
                 {
-                    HandleSightseeing(pawn, caravan, joyNeed, tickNow, pawnOffset);
-                    HandleMovingSocial(pawn, joyNeed, tickNow, pawnOffset);
+                    HandleSightseeing(pawn, caravan, joyNeed, tickNow, pawnOffset, delta);
+                    HandleMovingSocial(pawn, joyNeed, tickNow, pawnOffset, delta);
                 }
 
-                HandleConsumables(pawn, caravan, joyNeed, tickNow, pawnOffset,
+                HandleConsumables(pawn, caravan, joyNeed, tickNow, pawnOffset, delta,
                     ref hasJoyFood, ref hasJoyDrugs);
             }
 
             if (isMoving && HarmonyPatches.VehicleFrameworkLoaded)
             {
                 bool? hasBooks = null;
-                HandleVehiclePassengerReading(caravan, tickNow, ref hasBooks);
+                HandleVehiclePassengerReading(caravan, tickNow, delta, ref hasBooks);
             }
 
             // Clear for next tick — must happen after all inner patches have run.
@@ -189,9 +189,9 @@ namespace CaravanRecreation
         // ── Sightseeing (moving only) ───────────────────────────────────
 
         private static void HandleSightseeing(Pawn pawn, Caravan caravan,
-            Need_Joy joyNeed, int tickNow, int pawnOffset)
+            Need_Joy joyNeed, int tickNow, int pawnOffset, int delta)
         {
-            if ((tickNow + pawnOffset) % RecreationUtility.SightseeingIntervalTicks != 0) return;
+            if (!RecreationUtility.IsIntervalTick(tickNow, pawnOffset, RecreationUtility.SightseeingIntervalTicks, delta)) return;
 
             JoyKindDef meditativeKind = DefDatabase<JoyKindDef>.GetNamedSilentFail("Meditative");
             if (meditativeKind == null) return;
@@ -211,10 +211,10 @@ namespace CaravanRecreation
         /// is less leisurely than sitting around a campfire.
         /// </summary>
         private static void HandleMovingSocial(Pawn pawn,
-            Need_Joy joyNeed, int tickNow, int pawnOffset)
+            Need_Joy joyNeed, int tickNow, int pawnOffset, int delta)
         {
             if (!MovingSocialAvailable) return;
-            if ((tickNow + pawnOffset) % RecreationUtility.SightseeingIntervalTicks != 0) return;
+            if (!RecreationUtility.IsIntervalTick(tickNow, pawnOffset, RecreationUtility.SightseeingIntervalTicks, delta)) return;
 
             if (joyNeed.tolerances.BoredOf(JoyKindDefOf.Social)) return;
 
@@ -226,10 +226,10 @@ namespace CaravanRecreation
         // ── Consumables (moving or stopped) ────────────────────────────
 
         private static void HandleConsumables(Pawn pawn, Caravan caravan,
-            Need_Joy joyNeed, int tickNow, int pawnOffset,
+            Need_Joy joyNeed, int tickNow, int pawnOffset, int delta,
             ref bool? hasJoyFood, ref bool? hasJoyDrugs)
         {
-            if ((tickNow + pawnOffset) % RecreationUtility.ConsumableIntervalTicks != 0) return;
+            if (!RecreationUtility.IsIntervalTick(tickNow, pawnOffset, RecreationUtility.ConsumableIntervalTicks, delta)) return;
 
             var settings = CaravanRecreation_Mod.Settings;
             if (settings == null) return;
@@ -263,12 +263,12 @@ namespace CaravanRecreation
 
         // ── Vehicle passenger reading ───────────────────────────────────
 
-        private static void HandleVehiclePassengerReading(Caravan caravan, int tickNow,
+        private static void HandleVehiclePassengerReading(Caravan caravan, int tickNow, int delta,
             ref bool? hasBooks)
         {
             try
             {
-                VehiclePassengerHelper.TryGrantPassengerReading(caravan, tickNow, ref hasBooks);
+                VehiclePassengerHelper.TryGrantPassengerReading(caravan, tickNow, delta, ref hasBooks);
             }
             catch (Exception ex)
             {

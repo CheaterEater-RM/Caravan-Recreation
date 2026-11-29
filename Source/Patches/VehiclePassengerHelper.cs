@@ -60,7 +60,7 @@ namespace CaravanRecreation
         /// Attempts to grant reading joy to vehicle passengers.
         /// Only passengers (not the sole driver) can read.
         /// </summary>
-        public static void TryGrantPassengerReading(Caravan caravan, int tickNow, ref bool? hasBooks)
+        public static void TryGrantPassengerReading(Caravan caravan, int tickNow, int delta, ref bool? hasBooks)
         {
             InitReflection();
             if (reflectionFailed) return;
@@ -123,7 +123,7 @@ namespace CaravanRecreation
                 if (joyNeed.CurLevel >= 0.95f) continue;
 
                 int readerOffset = reader.thingIDNumber;
-                if ((tickNow + readerOffset) % RecreationUtility.VehicleReadingIntervalTicks == 0)
+                if (RecreationUtility.IsIntervalTick(tickNow, readerOffset, RecreationUtility.VehicleReadingIntervalTicks, delta))
                 {
                     RecreationUtility.GainJoy(reader,
                         RecreationUtility.VehicleReadingJoyGain,

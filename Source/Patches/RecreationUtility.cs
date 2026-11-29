@@ -28,6 +28,10 @@ namespace CaravanRecreation
         /// <summary>Ticks between vehicle passenger reading checks.</summary>
         public const int VehicleReadingIntervalTicks = 1250;
 
+        // True once per interval for a caller that runs every `delta` ticks (as vanilla's delta-aware gate).
+        public static bool IsIntervalTick(int tickNow, int offset, int interval, int delta)
+            => (tickNow + offset) % interval < delta;
+
         // ── Joy amounts ─────────────────────────────────────────────────
 
         /// <summary>
