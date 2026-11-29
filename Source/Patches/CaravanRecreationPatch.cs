@@ -290,7 +290,12 @@ namespace CaravanRecreation
                 float rainfallFactor = worldTile.rainfall / 2000f;
                 return Mathf.Clamp(0.5f + Mathf.Min(rainfallFactor, 1.0f), 0.5f, 1.5f);
             }
-            catch { return 1.0f; }
+            catch (Exception ex)
+            {
+                Log.WarningOnce("[CaravanRecreation] Biome sightseeing factor failed, using 1.0: " + ex.Message,
+                    "CaravanRecBiomeFactor".GetHashCode());
+                return 1.0f;
+            }
         }
 
         // ── Exposed for inner patches ────────────────────────────────────
