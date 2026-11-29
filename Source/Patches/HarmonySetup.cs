@@ -1,3 +1,4 @@
+using System.Reflection;
 using HarmonyLib;
 using Verse;
 
@@ -12,7 +13,7 @@ namespace CaravanRecreation
         static HarmonyPatches()
         {
             harmonyInstance = new Harmony("com.cheatereater.caravanrecreation");
-            harmonyInstance.PatchAll();
+            harmonyInstance.PatchAll(Assembly.GetExecutingAssembly());
 
             // Soft-detect Vehicle Framework at startup
             VehicleFrameworkLoaded = ModsConfig.IsActive("SmashPhil.VehicleFramework");
